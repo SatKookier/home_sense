@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HomeSense Controller</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        text-align: center;
+        background: #f0f0f0;
+        padding: 20px;
+      }
+      button {
+        padding: 15px 30px;
+        font-size: 18px;
+        margin: 10px;
+        border-radius: 10px;
+        border: none;
+        background: #007aff;
+        color: white;
+      }
+      #status {
+        margin-top: 20px;
+        font-weight: bold;
+      }
+      .data {
+        color: #555;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Sixth Sense Homing</h1>
+    <button onclick="connectBLE()">1. XIAOと接続</button>
+    <button onclick="startSensing()">2. 感覚の同期開始</button>
+
+    <div id="status">ステータス: 未接続</div>
+    <div class="data">
+      <p>目的地の方位: <span id="bearing">-</span>°</p>
+      <p>現在の向き: <span id="heading">-</span>°</p>
+      <p>角度差（送信値）: <span id="diff">-</span>°</p>
+    </div>
+
+    <script>
+      const targetLat = 59.3494328;
+      const targetLon = 18.0670535;
+      let bleChar = null;
+      let currentLat, currentLon, currentHeading;
+
+      const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+      const CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+
+      async function connectBLE() {
+        try {
+          const device = await navigator.bluetooth.requestDevice({
+            filters: [{ name: "HomeSense_XIAO" }],
+            optionalServices: [SERVICE_UUID],
+          });
+          const server = await device.gatt.connect();
+          const service = await server.getPrimaryService(SERVICE_UUID);
+          bleChar = await service.getCharacteristic(CHAR_UUID);
+          document.getElementById("status").innerText =
+            "ステータス: XIAO接続完了！";
+        } catch (e) {
+          alert("接続エラー: " + e);
+        }
+      }
+
+      function startSensing() {
+        // 位置情報の監視
+        navigator.geolocation.watchPosition((pos) => {
+          currentLat = pos.coords.latitude;
+          currentLon = pos.coords.longitude;
+          updateCalculation();
+        });
+
+        // コンパスの許可と監視 (iOS用)
+        if (typeof DeviceOrientationEvent.requestPermission === "function") {
+          DeviceOrientationEvent.requestPermission().then((response) => {
+            if (response == "granted") {
+              window.addEventListener(
+                "deviceorientationabsolute",
+                handleOrientation,
+                true
+              );
+            }
+          });
+        } else {
+          window.addEventListener("deviceorientation", handleOrientation, true);
+        }
+        document.getElementById("status").innerText = "ステータス: 同期中...";
+      }
+
+      function handleOrientation(event) {
+        currentHeading = event.webkitCompassHeading || 360 - event.alpha;
+        updateCalculation();
+      }
+
+      function calculateBearing(lat1, lon1, lat2, lon2) {
+        const φ1 = (lat1 * Math.PI) / 180,
+          φ2 = (lat2 * Math.PI) / 180;
+        const Δλ = ((lon2 - lon1) * Math.PI) / 180;
+        const y = Math.sin(Δλ) * Math.cos(φ2);
+        const x =
+          Math.cos(φ1) * Math.sin(φ2) -
+          Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+        return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+      }
+
+      async function updateCalculation() {
+        if (!currentLat || !currentHeading || !bleChar) return;
+
+        const bearing = calculateBearing(
+          currentLat,
+          currentLon,
+          targetLat,
+          targetLon
+        );
+        let diff = Math.abs(bearing - currentHeading);
+        if (diff > 180) diff = 360 - diff;
+        diff = Math.round(diff);
+
+        document.getElementById("bearing").innerText = bearing.toFixed(1);
+        document.getElementById("heading").innerText =
+          currentHeading.toFixed(1);
+        document.getElementById("diff").innerText = diff;
+
+        // XIAOに角度差を送信
+        try {
+          const encoder = new TextEncoder();
+          await bleChar.writeValue(encoder.encode(diff.toString()));
+        } catch (e) {}
+      }
+    </script>
+  </body>
+</html>
