@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>HomeSense Controller</title>
+    <title>HomeSense Debugger</title>
     <style>
       body {
         font-family: sans-serif;
@@ -11,45 +11,115 @@
         background: #f0f0f0;
         padding: 20px;
       }
-      button {
-        padding: 15px 30px;
-        font-size: 18px;
-        margin: 10px;
+      .card {
+        background: white;
+        padding: 15px;
         border-radius: 10px;
+        margin-bottom: 10px;
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+      }
+      button {
+        padding: 15px 25px;
+        font-size: 16px;
+        margin: 5px;
+        border-radius: 8px;
         border: none;
         background: #007aff;
         color: white;
+        width: 80%;
       }
-      #status {
-        margin-top: 20px;
+      .status-dot {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #ccc;
+        margin-right: 5px;
+      }
+      .active {
+        background: #4cd964;
+      }
+      .data-val {
+        font-size: 24px;
         font-weight: bold;
-      }
-      .data {
-        color: #555;
-        font-size: 14px;
+        color: #007aff;
       }
     </style>
   </head>
   <body>
-    <h1>Sixth Sense Homing</h1>
-    <button onclick="connectBLE()">1. XIAOと接続</button>
-    <button onclick="startSensing()">2. 感覚の同期開始</button>
+    <h2>HomeSense v2</h2>
 
-    <div id="status">ステータス: 未接続</div>
-    <div class="data">
-      <p>目的地の方位: <span id="bearing">-</span>°</p>
-      <p>現在の向き: <span id="heading">-</span>°</p>
-      <p>角度差（送信値）: <span id="diff">-</span>°</p>
+    <div class="card">
+      <button onclick="startSensors()">1. センサーを起動する</button>
+      <p>
+        <span id="gps-dot" class="status-dot"></span>GPS:
+        <span id="gps-stat">未起動</span>
+      </p>
+      <p>
+        <span id="cmp-dot" class="status-dot"></span>コンパス:
+        <span id="cmp-stat">未起動</span>
+      </p>
+    </div>
+
+    <div class="card">
+      <button onclick="connectBLE()">2. XIAOとBluetooth接続</button>
+      <p>
+        <span id="ble-dot" class="status-dot"></span>通信:
+        <span id="ble-stat">未接続</span>
+      </p>
+    </div>
+
+    <div class="card">
+      <div>目的地の方位: <span id="bearing" class="data-val">-</span>°</div>
+      <div>現在の向き: <span id="heading" class="data-val">-</span>°</div>
+      <div style="margin-top: 10px; font-size: 14px">
+        角度差（送信値）: <span id="diff" style="font-weight: bold">-</span>°
+      </div>
     </div>
 
     <script>
-      const targetLat = 59.3494328;
-      const targetLon = 18.0670535;
-      let bleChar = null;
-      let currentLat, currentLon, currentHeading;
+      const targetLat = 59.3494328,
+        targetLon = 18.0670535;
+      let bleChar = null,
+        curLat,
+        curLon,
+        curHeading;
+      const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
+        CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
 
-      const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
-      const CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+      async function startSensors() {
+        // GPS開始
+        navigator.geolocation.watchPosition(
+          (pos) => {
+            curLat = pos.coords.latitude;
+            curLon = pos.coords.longitude;
+            document.getElementById("gps-dot").classList.add("active");
+            document.getElementById("gps-stat").innerText = "受信中";
+            updateUI();
+          },
+          (err) => alert("GPSエラー: " + err.message)
+        );
+
+        // コンパス開始 (iOS)
+        if (typeof DeviceOrientationEvent.requestPermission === "function") {
+          const res = await DeviceOrientationEvent.requestPermission();
+          if (res == "granted")
+            window.addEventListener(
+              "deviceorientationabsolute",
+              hOrientation,
+              true
+            );
+        } else {
+          window.addEventListener("deviceorientation", hOrientation, true);
+        }
+      }
+
+      function hOrientation(e) {
+        curHeading = e.webkitCompassHeading || 360 - e.alpha;
+        document.getElementById("cmp-dot").classList.add("active");
+        document.getElementById("cmp-stat").innerText = "動作中";
+        updateUI();
+      }
 
       async function connectBLE() {
         try {
@@ -60,76 +130,43 @@
           const server = await device.gatt.connect();
           const service = await server.getPrimaryService(SERVICE_UUID);
           bleChar = await service.getCharacteristic(CHAR_UUID);
-          document.getElementById("status").innerText =
-            "ステータス: XIAO接続完了！";
+          document.getElementById("ble-dot").classList.add("active");
+          document.getElementById("ble-stat").innerText = "接続済み";
         } catch (e) {
-          alert("接続エラー: " + e);
+          alert("BLEエラー: " + e);
         }
       }
 
-      function startSensing() {
-        // 位置情報の監視
-        navigator.geolocation.watchPosition((pos) => {
-          currentLat = pos.coords.latitude;
-          currentLon = pos.coords.longitude;
-          updateCalculation();
-        });
-
-        // コンパスの許可と監視 (iOS用)
-        if (typeof DeviceOrientationEvent.requestPermission === "function") {
-          DeviceOrientationEvent.requestPermission().then((response) => {
-            if (response == "granted") {
-              window.addEventListener(
-                "deviceorientationabsolute",
-                handleOrientation,
-                true
-              );
-            }
-          });
-        } else {
-          window.addEventListener("deviceorientation", handleOrientation, true);
+      function updateUI() {
+        if (curLat && curLon) {
+          const b = calculateBearing(curLat, curLon, targetLat, targetLon);
+          document.getElementById("bearing").innerText = b.toFixed(1);
+          if (curHeading !== undefined) {
+            let d = Math.abs(b - curHeading);
+            if (d > 180) d = 360 - d;
+            d = Math.round(d);
+            document.getElementById("heading").innerText =
+              curHeading.toFixed(1);
+            document.getElementById("diff").innerText = d;
+            if (bleChar) sendToXiao(d);
+          }
         }
-        document.getElementById("status").innerText = "ステータス: 同期中...";
       }
 
-      function handleOrientation(event) {
-        currentHeading = event.webkitCompassHeading || 360 - event.alpha;
-        updateCalculation();
-      }
-
-      function calculateBearing(lat1, lon1, lat2, lon2) {
-        const φ1 = (lat1 * Math.PI) / 180,
-          φ2 = (lat2 * Math.PI) / 180;
-        const Δλ = ((lon2 - lon1) * Math.PI) / 180;
-        const y = Math.sin(Δλ) * Math.cos(φ2);
-        const x =
-          Math.cos(φ1) * Math.sin(φ2) -
-          Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+      function calculateBearing(l1, n1, l2, n2) {
+        const r1 = (l1 * Math.PI) / 180,
+          r2 = (l2 * Math.PI) / 180,
+          dn = ((n2 - n1) * Math.PI) / 180;
+        const y = Math.sin(dn) * Math.cos(r2),
+          x =
+            Math.cos(r1) * Math.sin(r2) -
+            Math.sin(r1) * Math.cos(r2) * Math.cos(dn);
         return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
       }
 
-      async function updateCalculation() {
-        if (!currentLat || !currentHeading || !bleChar) return;
-
-        const bearing = calculateBearing(
-          currentLat,
-          currentLon,
-          targetLat,
-          targetLon
-        );
-        let diff = Math.abs(bearing - currentHeading);
-        if (diff > 180) diff = 360 - diff;
-        diff = Math.round(diff);
-
-        document.getElementById("bearing").innerText = bearing.toFixed(1);
-        document.getElementById("heading").innerText =
-          currentHeading.toFixed(1);
-        document.getElementById("diff").innerText = diff;
-
-        // XIAOに角度差を送信
+      async function sendToXiao(val) {
         try {
-          const encoder = new TextEncoder();
-          await bleChar.writeValue(encoder.encode(diff.toString()));
+          await bleChar.writeValue(new TextEncoder().encode(val.toString()));
         } catch (e) {}
       }
     </script>
